@@ -34,8 +34,8 @@ type layerNode[K cmp.Ordered] struct {
 	neighbors map[K]*layerNode[K]
 }
 
-// addNeighbor adds a o neighbor to the node, replacing the neighbor
-// with the worst distance if the neighbor set is full.
+// addNeighbor adds a neighbor to the node, keeping diverse connections
+// when the neighbor set exceeds its limit.
 func (n *layerNode[K]) addNeighbor(newNode *layerNode[K], m int, dist DistanceFunc) {
 	if n.neighbors == nil {
 		n.neighbors = make(map[K]*layerNode[K], m)
@@ -46,25 +46,49 @@ func (n *layerNode[K]) addNeighbor(newNode *layerNode[K], m int, dist DistanceFu
 		return
 	}
 
-	// Find the neighbor with the worst distance.
-	var (
-		worstDist = float32(math.Inf(-1))
-		worst     *layerNode[K]
-	)
-	for _, neighbor := range n.neighbors {
-		d := dist(neighbor.Value, n.Value)
-		// d > worstDist may always be false if the distance function
-		// returns NaN, e.g., when the embeddings are zero.
-		if d > worstDist || worst == nil {
-			worstDist = d
-			worst = neighbor
-		}
-	}
+	pruned := n.neighborToPrune(m, dist)
+	delete(n.neighbors, pruned.Key)
+	delete(pruned.neighbors, n.Key)
+	pruned.replenish(m, dist)
+}
 
-	delete(n.neighbors, worst.Key)
-	// Delete backlink from the worst neighbor.
-	delete(worst.neighbors, n.Key)
-	worst.replenish(m, dist)
+// neighborToPrune applies HNSW Algorithm 4 to the m+1 candidate neighbors.
+// It prefers candidates at least as close to n as to any selected neighbor.
+// If the selection is short, the closest skipped candidates fill the
+// remaining slots, leaving one candidate to prune.
+func (n *layerNode[K]) neighborToPrune(m int, dist DistanceFunc) *layerNode[K] {
+	candidates := make([]searchCandidate[K], 0, len(n.neighbors))
+	for _, neighbor := range n.neighbors {
+		value := dist(neighbor.Value, n.Value)
+		if math.IsNaN(float64(value)) {
+			value = float32(math.Inf(1))
+		}
+		candidates = append(candidates, searchCandidate[K]{node: neighbor, dist: value})
+	}
+	slices.SortFunc(candidates, func(a, b searchCandidate[K]) int {
+		if order := cmp.Compare(a.dist, b.dist); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.node.Key, b.node.Key)
+	})
+
+	// Reuse the processed part of candidates for the selected set.
+	selected := candidates[:0]
+	var pruned *layerNode[K]
+	for _, candidate := range candidates {
+		if len(selected) == m {
+			return candidate.node
+		}
+		covered := slices.ContainsFunc(selected, func(neighbor searchCandidate[K]) bool {
+			return dist(candidate.node.Value, neighbor.node.Value) < candidate.dist
+		})
+		if covered {
+			pruned = candidate.node
+			continue
+		}
+		selected = append(selected, candidate)
+	}
+	return pruned
 }
 
 type searchCandidate[K cmp.Ordered] struct {
