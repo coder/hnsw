@@ -252,7 +252,13 @@ func (h *Graph[K]) Import(r io.Reader) error {
 		// Fill in neighbor pointers
 		for _, node := range nodes {
 			for key := range node.neighbors {
-				node.neighbors[key] = nodes[key]
+				neighbor, ok := nodes[key]
+				if !ok {
+					// Older versions could export links to deleted nodes.
+					delete(node.neighbors, key)
+					continue
+				}
+				node.link(neighbor)
 			}
 		}
 		h.layers[i] = &layer[K]{nodes: nodes}
