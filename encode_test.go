@@ -178,6 +178,29 @@ func TestSavedGraph(t *testing.T) {
 	requireGraphApproxEquals(t, g1.Graph, g2.Graph)
 }
 
+func TestGraph_ImportDropsLinksToDeletedNodes(t *testing.T) {
+	t.Parallel()
+
+	g1 := newTestGraph[int]()
+	for i := 0; i < 20; i++ {
+		g1.Add(MakeNode(i, Vector{float32(i)}))
+	}
+	// Graphs exported by older versions can contain links like this one.
+	g1.layers[0].nodes[0].neighbors[99] = nil
+
+	buf := &bytes.Buffer{}
+	require.NoError(t, g1.Export(buf))
+	g2 := &Graph[int]{}
+	require.NoError(t, g2.Import(buf))
+	require.NotContains(t, g2.layers[0].nodes[0].neighbors, 99)
+
+	// Deletes still find every link after an import.
+	require.True(t, g2.Delete(5))
+	for _, node := range g2.Search(Vector{5}, 20) {
+		require.NotEqual(t, 5, node.Key)
+	}
+}
+
 const benchGraphSize = 100
 
 func BenchmarkGraph_Import(b *testing.B) {
@@ -229,28 +252,5 @@ func BenchmarkGraph_Export(b *testing.B) {
 			b.SetBytes(int64(ln))
 		}
 		buf.Reset()
-	}
-}
-
-func TestGraph_ImportDropsLinksToDeletedNodes(t *testing.T) {
-	t.Parallel()
-
-	g1 := newTestGraph[int]()
-	for i := 0; i < 20; i++ {
-		g1.Add(MakeNode(i, Vector{float32(i)}))
-	}
-	// Graphs exported by older versions can contain links like this one.
-	g1.layers[0].nodes[0].neighbors[99] = nil
-
-	buf := &bytes.Buffer{}
-	require.NoError(t, g1.Export(buf))
-	g2 := &Graph[int]{}
-	require.NoError(t, g2.Import(buf))
-	require.NotContains(t, g2.layers[0].nodes[0].neighbors, 99)
-
-	// Deletes still find every link after an import.
-	require.True(t, g2.Delete(5))
-	for _, node := range g2.Search(Vector{5}, 20) {
-		require.NotEqual(t, 5, node.Key)
 	}
 }
