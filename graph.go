@@ -32,6 +32,25 @@ type layerNode[K cmp.Ordered] struct {
 	// It is a map and not a slice to allow for efficient deletes, esp.
 	// when M is high.
 	neighbors map[K]*layerNode[K]
+
+	// inbound is the set of nodes that have this node as a neighbor. Links
+	// can be one-way, so a delete can't find all of them from neighbors.
+	inbound map[K]*layerNode[K]
+}
+
+// link makes o a neighbor of n.
+func (n *layerNode[K]) link(o *layerNode[K]) {
+	if o.inbound == nil {
+		o.inbound = make(map[K]*layerNode[K])
+	}
+	n.neighbors[o.Key] = o
+	o.inbound[n.Key] = n
+}
+
+// unlink removes o from the neighbors of n.
+func (n *layerNode[K]) unlink(o *layerNode[K]) {
+	delete(n.neighbors, o.Key)
+	delete(o.inbound, n.Key)
 }
 
 // addNeighbor adds a o neighbor to the node, replacing the neighbor
@@ -41,7 +60,7 @@ func (n *layerNode[K]) addNeighbor(newNode *layerNode[K], m int, dist DistanceFu
 		n.neighbors = make(map[K]*layerNode[K], m)
 	}
 
-	n.neighbors[newNode.Key] = newNode
+	n.link(newNode)
 	if len(n.neighbors) <= m {
 		return
 	}
@@ -61,9 +80,9 @@ func (n *layerNode[K]) addNeighbor(newNode *layerNode[K], m int, dist DistanceFu
 		}
 	}
 
-	delete(n.neighbors, worst.Key)
+	n.unlink(worst)
 	// Delete backlink from the worst neighbor.
-	delete(worst.neighbors, n.Key)
+	worst.unlink(n)
 	worst.replenish(m, dist)
 }
 
@@ -190,14 +209,19 @@ func (n *layerNode[K]) replenish(m int, dist DistanceFunc) {
 }
 
 // isolates remove the node from the graph by removing all connections
-// to neighbors.
+// to and from it.
 func (n *layerNode[K]) isolate(m int, dist DistanceFunc) {
 	for _, neighbor := range n.neighbors {
-		delete(neighbor.neighbors, n.Key)
+		n.unlink(neighbor)
 	}
 
-	for _, neighbor := range n.neighbors {
-		neighbor.replenish(m, dist)
+	// Remove every link before replenishing, so that n can't be picked again.
+	inbound := maps.Values(n.inbound)
+	for _, node := range inbound {
+		node.unlink(n)
+	}
+	for _, node := range inbound {
+		node.replenish(m, dist)
 	}
 }
 
