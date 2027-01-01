@@ -165,6 +165,44 @@ func TestGraph_AddDelete(t *testing.T) {
 	})
 }
 
+func TestGraph_AddReplacesExistingNode(t *testing.T) {
+	t.Parallel()
+
+	const numNodes = 128
+	g := newTestGraph[int]()
+	for i := 0; i < numNodes; i++ {
+		g.Add(MakeNode(i, Vector{float32(i)}))
+	}
+
+	for i := 0; i < numNodes; i++ {
+		replacement := Vector{float32(i)}
+		g.Add(MakeNode(i, replacement))
+
+		require.Equal(t, numNodes, g.Len())
+		got, ok := g.Lookup(i)
+		require.True(t, ok)
+		require.Equal(t, replacement, got)
+	}
+
+	for i := 0; i < numNodes; i++ {
+		replacement := Vector{float32(numNodes + i)}
+		g.Add(MakeNode(i, replacement))
+
+		require.Equal(t, numNodes, g.Len())
+		got, ok := g.Lookup(i)
+		require.True(t, ok)
+		require.Equal(t, replacement, got)
+	}
+
+	for i := 0; i < numNodes; i++ {
+		replacement := Vector{float32(numNodes + i)}
+		results := g.Search(replacement, 1)
+		require.NotEmpty(t, results)
+		require.Equal(t, i, results[0].Key)
+		require.Equal(t, replacement, results[0].Value)
+	}
+}
+
 func Benchmark_HSNW(b *testing.B) {
 	b.ReportAllocs()
 
@@ -305,4 +343,31 @@ func TestGraph_DeleteReplenishUsesGraphDistance(t *testing.T) {
 	require.Len(t, results, 1)
 	// Must be 9 or 11 (both distance 0.5 from 9.5).
 	require.Contains(t, []int{9, 11}, results[0].Key)
+}
+
+func TestGraph_DeletedNodesAreUnreachable(t *testing.T) {
+	t.Parallel()
+
+	rng := rand.New(rand.NewSource(0))
+	g := newTestGraph[int]()
+	vecs := make([]Vector, 500)
+	for i := range vecs {
+		vecs[i] = make(Vector, 8)
+		for j := range vecs[i] {
+			vecs[i][j] = rng.Float32()
+		}
+		g.Add(MakeNode(i, vecs[i]))
+	}
+
+	const deleted = 250
+	for i := 0; i < deleted; i++ {
+		require.True(t, g.Delete(i))
+	}
+
+	// Search with the deleted vectors, which are the closest match to themselves.
+	for _, vec := range vecs[:deleted] {
+		for _, node := range g.Search(vec, 10) {
+			require.GreaterOrEqual(t, node.Key, deleted, "search returned a deleted node")
+		}
+	}
 }

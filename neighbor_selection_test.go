@@ -19,7 +19,11 @@ func TestLayerNodeKeepsDiverseNeighbors(t *testing.T) {
 	center.addNeighbor(bridge, 2, EuclideanDistance)
 
 	require.Equal(t, map[int]*layerNode[int]{closest.Key: closest, bridge.Key: bridge}, center.neighbors)
+	require.Same(t, center, closest.inbound[center.Key])
+	require.Same(t, center, bridge.inbound[center.Key])
 	require.NotContains(t, redundant.neighbors, center.Key)
+	require.NotContains(t, redundant.inbound, center.Key)
+	require.NotContains(t, center.inbound, redundant.Key)
 }
 
 func TestLayerNodeKeepsNearestSkippedNeighbors(t *testing.T) {

@@ -32,6 +32,25 @@ type layerNode[K cmp.Ordered] struct {
 	// It is a map and not a slice to allow for efficient deletes, esp.
 	// when M is high.
 	neighbors map[K]*layerNode[K]
+
+	// inbound is the set of nodes that have this node as a neighbor. Links
+	// can be one-way, so a delete can't find all of them from neighbors.
+	inbound map[K]*layerNode[K]
+}
+
+// link makes o a neighbor of n.
+func (n *layerNode[K]) link(o *layerNode[K]) {
+	if o.inbound == nil {
+		o.inbound = make(map[K]*layerNode[K])
+	}
+	n.neighbors[o.Key] = o
+	o.inbound[n.Key] = n
+}
+
+// unlink removes o from the neighbors of n.
+func (n *layerNode[K]) unlink(o *layerNode[K]) {
+	delete(n.neighbors, o.Key)
+	delete(o.inbound, n.Key)
 }
 
 // addNeighbor adds a neighbor to the node, keeping diverse connections
@@ -41,14 +60,14 @@ func (n *layerNode[K]) addNeighbor(newNode *layerNode[K], m int, dist DistanceFu
 		n.neighbors = make(map[K]*layerNode[K], m)
 	}
 
-	n.neighbors[newNode.Key] = newNode
+	n.link(newNode)
 	if len(n.neighbors) <= m {
 		return
 	}
 
 	pruned := n.neighborToPrune(m, dist)
-	delete(n.neighbors, pruned.Key)
-	delete(pruned.neighbors, n.Key)
+	n.unlink(pruned)
+	pruned.unlink(n)
 	pruned.replenish(m, dist)
 }
 
@@ -214,14 +233,19 @@ func (n *layerNode[K]) replenish(m int, dist DistanceFunc) {
 }
 
 // isolates remove the node from the graph by removing all connections
-// to neighbors.
+// to and from it.
 func (n *layerNode[K]) isolate(m int, dist DistanceFunc) {
 	for _, neighbor := range n.neighbors {
-		delete(neighbor.neighbors, n.Key)
+		n.unlink(neighbor)
 	}
 
-	for _, neighbor := range n.neighbors {
-		neighbor.replenish(m, dist)
+	// Remove every link before replenishing, so that n can't be picked again.
+	inbound := maps.Values(n.inbound)
+	for _, node := range inbound {
+		node.unlink(n)
+	}
+	for _, node := range inbound {
+		node.replenish(m, dist)
 	}
 }
 
@@ -376,6 +400,10 @@ func (g *Graph[K]) Add(nodes ...Node[K]) {
 
 		g.assertDims(vec)
 		insertLevel := g.randomLevel()
+		if _, ok := g.Lookup(key); ok {
+			g.Delete(key)
+		}
+
 		// Create layers that don't exist yet.
 		for insertLevel >= len(g.layers) {
 			g.layers = append(g.layers, &layer[K]{})
@@ -412,7 +440,9 @@ func (g *Graph[K]) Add(nodes ...Node[K]) {
 			// On subsequent layers, we use the elevator node to enter the graph
 			// at the best point.
 			if elevator != nil {
-				searchPoint = layer.nodes[*elevator]
+				if next, ok := layer.nodes[*elevator]; ok {
+					searchPoint = next
+				}
 			}
 
 			if g.Distance == nil {
@@ -430,9 +460,6 @@ func (g *Graph[K]) Add(nodes ...Node[K]) {
 			elevator = ptr(neighborhood[0].node.Key)
 
 			if insertLevel >= i {
-				if _, ok := layer.nodes[key]; ok {
-					g.Delete(key)
-				}
 				// Insert the new node into the layer.
 				layer.nodes[key] = newNode
 				for _, node := range neighborhood {
@@ -488,7 +515,9 @@ func (h *Graph[K]) search(near Vector, k int) []SearchResult[K] {
 	for layer := len(h.layers) - 1; layer >= 0; layer-- {
 		searchPoint := h.layers[layer].entry()
 		if elevator != nil {
-			searchPoint = h.layers[layer].nodes[*elevator]
+			if next, ok := h.layers[layer].nodes[*elevator]; ok {
+				searchPoint = next
+			}
 		}
 
 		// Descending hierarchies
